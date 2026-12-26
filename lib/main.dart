@@ -1,125 +1,209 @@
+import 'dart:async';
+import 'dart:math';
 import 'package:flutter/material.dart';
+import 'package:camera/camera.dart';
+import 'package:sensors_plus/sensors_plus.dart';
 
-void main() {
-  runApp(const MyApp());
+Future<void> main() async {
+  WidgetsFlutterBinding.ensureInitialized();
+  final cameras = await availableCameras();
+  runApp(MaterialApp(
+    debugShowCheckedModeBanner: false,
+    home: MagicPage(camera: cameras.isEmpty ? null : cameras.first),
+  ));
 }
 
-class MyApp extends StatelessWidget {
-  const MyApp({super.key});
+enum Stage { idle, circle, stickman, card, gone }
 
-  // This widget is the root of your application.
+class MagicPage extends StatefulWidget {
+  final CameraDescription? camera;
+  const MagicPage({super.key, required this.camera});
   @override
-  Widget build(BuildContext context) {
-    return MaterialApp(
-      title: 'Flutter Demo',
-      theme: ThemeData(
-        // This is the theme of your application.
-        //
-        // TRY THIS: Try running your application with "flutter run". You'll see
-        // the application has a purple toolbar. Then, without quitting the app,
-        // try changing the seedColor in the colorScheme below to Colors.green
-        // and then invoke "hot reload" (save your changes or press the "hot
-        // reload" button in a Flutter-supported IDE, or press "r" if you used
-        // the command line to start the app).
-        //
-        // Notice that the counter didn't reset back to zero; the application
-        // state is not lost during the reload. To reset the state, use hot
-        // restart instead.
-        //
-        // This works for code too, not just values: Most code changes can be
-        // tested with just a hot reload.
-        colorScheme: ColorScheme.fromSeed(seedColor: Colors.deepPurple),
-        useMaterial3: true,
-      ),
-      home: const MyHomePage(title: 'Flutter Demo Home Page'),
-    );
-  }
+  State<MagicPage> createState() => _MagicPageState();
 }
 
-class MyHomePage extends StatefulWidget {
-  const MyHomePage({super.key, required this.title});
-
-  // This widget is the home page of your application. It is stateful, meaning
-  // that it has a State object (defined below) that contains fields that affect
-  // how it looks.
-
-  // This class is the configuration for the state. It holds the values (in this
-  // case the title) provided by the parent (in this case the App widget) and
-  // used by the build method of the State. Fields in a Widget subclass are
-  // always marked "final".
-
-  final String title;
+class _MagicPageState extends State<MagicPage>
+    with SingleTickerProviderStateMixin {
+  CameraController? _cam;
+  Stage stage = Stage.idle;
+  Offset cardPos = Offset.zero;
+  Offset cardVel = Offset.zero;
+  StreamSubscription? _sub;
+  late AnimationController _anim;
 
   @override
-  State<MyHomePage> createState() => _MyHomePageState();
-}
-
-class _MyHomePageState extends State<MyHomePage> {
-  int _counter = 0;
-
-  void _incrementCounter() {
-    setState(() {
-      // This call to setState tells the Flutter framework that something has
-      // changed in this State, which causes it to rerun the build method below
-      // so that the display can reflect the updated values. If we changed
-      // _counter without calling setState(), then the build method would not be
-      // called again, and so nothing would appear to happen.
-      _counter++;
+  void initState() {
+    super.initState();
+    _anim = AnimationController(
+        vsync: this, duration: const Duration(milliseconds: 900))
+      ..addListener(() => setState(() {}));
+    if (widget.camera != null) {
+      _cam = CameraController(widget.camera!, ResolutionPreset.high,
+          enableAudio: false);
+      _cam!.initialize().then((_) {
+        if (mounted) setState(() {});
+      });
+    }
+    _sub = accelerometerEventStream().listen((e) {
+      if (stage == Stage.card) {
+        cardVel += Offset(-e.x * 0.6, e.y * 0.6);
+        cardVel *= 0.92;
+        cardPos += cardVel;
+        cardPos = Offset(
+          cardPos.dx.clamp(-140.0, 140.0),
+          cardPos.dy.clamp(-180.0, 220.0),
+        );
+        setState(() {});
+      }
     });
   }
 
   @override
+  void dispose() {
+    _cam?.dispose();
+    _sub?.cancel();
+    _anim.dispose();
+    super.dispose();
+  }
+
+  void _tap() {
+    if (stage == Stage.idle) {
+      setState(() => stage = Stage.circle);
+      _anim.forward(from: 0);
+      Timer(const Duration(milliseconds: 900), () {
+        if (mounted) setState(() => stage = Stage.stickman);
+        _anim.forward(from: 0);
+        Timer(const Duration(milliseconds: 1600), () {
+          if (mounted) {
+            setState(() {
+              stage = Stage.card;
+              cardPos = const Offset(0, 90);
+            });
+          }
+        });
+      });
+    }
+  }
+
+  void _reset() => setState(() {
+        stage = Stage.idle;
+        cardPos = Offset.zero;
+        cardVel = Offset.zero;
+      });
+
+  @override
   Widget build(BuildContext context) {
-    // This method is rerun every time setState is called, for instance as done
-    // by the _incrementCounter method above.
-    //
-    // The Flutter framework has been optimized to make rerunning build methods
-    // fast, so that you can just rebuild anything that needs updating rather
-    // than having to individually change instances of widgets.
+    final size = MediaQuery.of(context).size;
+    final center = Offset(size.width / 2, size.height * 0.42);
     return Scaffold(
-      appBar: AppBar(
-        // TRY THIS: Try changing the color here to a specific color (to
-        // Colors.amber, perhaps?) and trigger a hot reload to see the AppBar
-        // change color while the other colors stay the same.
-        backgroundColor: Theme.of(context).colorScheme.inversePrimary,
-        // Here we take the value from the MyHomePage object that was created by
-        // the App.build method, and use it to set our appbar title.
-        title: Text(widget.title),
-      ),
-      body: Center(
-        // Center is a layout widget. It takes a single child and positions it
-        // in the middle of the parent.
-        child: Column(
-          // Column is also a layout widget. It takes a list of children and
-          // arranges them vertically. By default, it sizes itself to fit its
-          // children horizontally, and tries to be as tall as its parent.
-          //
-          // Column has various properties to control how it sizes itself and
-          // how it positions its children. Here we use mainAxisAlignment to
-          // center the children vertically; the main axis here is the vertical
-          // axis because Columns are vertical (the cross axis would be
-          // horizontal).
-          //
-          // TRY THIS: Invoke "debug painting" (choose the "Toggle Debug Paint"
-          // action in the IDE, or press "p" in the console), to see the
-          // wireframe for each widget.
-          mainAxisAlignment: MainAxisAlignment.center,
-          children: <Widget>[
-            const Text(
-              'You have pushed the button this many times:',
-            ),
-            Text(
-              '$_counter',
-              style: Theme.of(context).textTheme.headlineMedium,
-            ),
+      backgroundColor: Colors.black,
+      body: GestureDetector(
+        onTap: _tap,
+        onLongPress: _reset,
+        onPanUpdate: (d) {
+          if (stage == Stage.card) {
+            setState(() => cardPos += d.delta);
+          }
+        },
+        onPanEnd: (d) {
+          if (stage == Stage.card &&
+              d.velocity.pixelsPerSecond.distance > 900) {
+            setState(() => stage = Stage.gone);
+          }
+        },
+        child: Stack(
+          fit: StackFit.expand,
+          children: [
+            if (_cam != null && _cam!.value.isInitialized)
+              CameraPreview(_cam!)
+            else
+              const ColoredBox(color: Color(0xFF1A1A2E)),
+            if (stage != Stage.idle)
+              Positioned(
+                left: center.dx - 55,
+                top: center.dy - 55,
+                child: Container(
+                  width: 110,
+                  height: 110,
+                  decoration: BoxDecoration(
+                    shape: BoxShape.circle,
+                    color: Colors.red.withOpacity(0.85),
+                    boxShadow: const [
+                      BoxShadow(color: Colors.redAccent, blurRadius: 30)
+                    ],
+                  ),
+                ),
+              ),
+            if (stage == Stage.stickman || stage == Stage.card)
+              Positioned(
+                left: center.dx + 70,
+                top: center.dy - 90,
+                child: CustomPaint(
+                  size: const Size(70, 110),
+                  painter: StickManPainter(_anim.value),
+                ),
+              ),
+            if (stage == Stage.stickman)
+              Positioned(
+                left: center.dx + 110,
+                top: center.dy - 130,
+                child: Container(
+                  padding: const EdgeInsets.all(8),
+                  decoration: BoxDecoration(
+                      color: Colors.white,
+                      borderRadius: BorderRadius.circular(12)),
+                  child: const Text('أبراكادابرا!',
+                      style: TextStyle(fontWeight: FontWeight.bold)),
+                ),
+              ),
+            if (stage == Stage.card)
+              Positioned(
+                left: center.dx - 35 + cardPos.dx,
+                top: center.dy - 50 + cardPos.dy,
+                child: Transform.rotate(
+                  angle: cardVel.dx * 0.004,
+                  child: Container(
+                    width: 70,
+                    height: 100,
+                    decoration: BoxDecoration(
+                      color: Colors.white,
+                      borderRadius: BorderRadius.circular(8),
+                      border: Border.all(color: Colors.red, width: 3),
+                    ),
+                    child: const Center(
+                      child: Text('🂡',
+                          style: TextStyle(fontSize: 44, color: Colors.red)),
+                    ),
+                  ),
+                ),
+              ),
           ],
         ),
       ),
-      floatingActionButton: FloatingActionButton(
-        onPressed: _incrementCounter,
-        tooltip: 'Increment',
-        child: const Icon(Icons.add),
-      ), // This trailing comma makes auto-formatting nicer for build methods.
     );
   }
+}
+
+class StickManPainter extends CustomPainter {
+  final double t;
+  StickManPainter(this.t);
+  @override
+  void paint(Canvas canvas, Size size) {
+    final p = Paint()
+      ..color = Colors.black
+      ..strokeWidth = 5
+      ..strokeCap = StrokeCap.round;
+    final wave = sin(t * pi * 4) * 14;
+    canvas.drawCircle(const Offset(35, 16), 13, p..style = PaintingStyle.stroke);
+    canvas.drawLine(const Offset(35, 29), const Offset(35, 66), p);
+    canvas.drawLine(const Offset(35, 42), Offset(12, 58), p);
+    canvas.drawLine(const Offset(35, 42), Offset(58, 30 + wave), p);
+    canvas.drawLine(Offset(58, 30 + wave), Offset(68, 14 + wave),
+        p..color = Colors.amber);
+    canvas.drawLine(const Offset(35, 66), const Offset(18, 100), p);
+    canvas.drawLine(const Offset(35, 66), const Offset(52, 100), p);
+  }
+
+  @override
+  bool shouldRepaint(covariant StickManPainter old) => old.t != t;
 }
